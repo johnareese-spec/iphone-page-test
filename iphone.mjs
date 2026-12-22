@@ -20,12 +20,12 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---- the pages, each with a listener for script errors in front, and the planted mistakes ---- */
-const SPY = "<script>window.__err=[];addEventListener('error',e=>{if(e.message)__err.push(e.message+' '+(e.filename||'').split('/').pop()+':'+e.lineno)});addEventListener('unhandledrejection',e=>__err.push('promise: '+(e.reason&&e.reason.message||e.reason)))</script>";
+const SPY = "<script>window.__err=[];window.__t=[];for(const k of ['touchstart','pointerdown','mousedown'])addEventListener(k,e=>{const p=e.touches?e.touches[0]:e;__t.push(k+' '+Math.round(p.clientX)+','+Math.round(p.clientY)+' on '+(e.target.id||e.target.tagName))},true);addEventListener('error',e=>{if(e.message)__err.push(e.message+' '+(e.filename||'').split('/').pop()+':'+e.lineno)});addEventListener('unhandledrejection',e=>__err.push('promise: '+(e.reason&&e.reason.message||e.reason)))</script>";
 const PLANT = {
-  zoom: ["<body", "<style>input{font-size:12px!important}</style><body", /zooms in/],
+  zoom: ["<body", "<style>input{font-size:12px!important}</style><body", CHROME ? /zooms in/ : /tapping a field zooms in/],
   wide: ["</body>", "<div style='width:900px;height:4px;background:red'></div></body>", /wider than the screen/],
   error: ["</body>", "<script>nothingHere()</script></body>", /script error/],
-  slider: ["</body>", "<script>document.getElementById('lv').addEventListener('input',e=>{if(e.isTrusted&&+e.target.value>40)e.target.value=20})</script></body>", /slider/],
+  slider: ["</body>", "<script>document.getElementById('lv').addEventListener('input',e=>{if(e.isTrusted&&+e.target.value>40)e.target.value=20})</script></body>", /jumps back under the finger/],
 };
 const serve = (dir) => new Promise((done) => {
   const s = http.createServer((q, r) => {
@@ -76,6 +76,10 @@ async function ask(method, url, body, ms) {
 let S = "";
 const run = (f, ...args) => wd("POST", `/session/${S}/execute/sync`, { script: `return (${f}).apply(null, arguments)`, args });
 const finger = (moves) => wd("POST", `/session/${S}/actions`, { actions: [{ type: "pointer", id: "finger", parameters: { pointerType: "touch" }, actions: moves }] });
+const release = () => wd("DELETE", `/session/${S}/actions`).catch((e) => console.log("       finger not lifted: " + e.message));
+// no touch at all reached the page: that is the driver, not the page, so it must never count as a mistake of the page
+class NoTouch extends Error {}
+const touched = async (what) => { const t = await run(() => window.__t.splice(0)); if (!t.length) throw new NoTouch(`the ${what} never reached the page`); return t; };
 const tap = (x, y) => finger([{ type: "pointerMove", duration: 0, x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 }, { type: "pause", duration: 60 }, { type: "pointerUp", button: 0 }]);
 const shot = async (name) => { const b = await wd("GET", `/session/${S}/screenshot`); fs.writeFileSync(path.join(OUT, name + ".png"), Buffer.from(b, "base64")); };
 // the whole phone with Safari's own bars, which a page can't see
@@ -91,16 +95,16 @@ async function start() {
 
 // a phone that stopped answering gets a new session, and the page one more try
 async function check(url, name, pics) {
-  const t = Date.now();
+  const t = Date.now(), done = {}; // the tap that worked is not done again when only the drag needs a new session
   for (let i = 0; ; i++) {
     until = Date.now() + 180000;
-    try { const r = await look(url, name, pics); until = Infinity; r.sec = Math.round((Date.now() - t) / 1000); return r; }
-    catch (e) { until = Infinity; console.log(`       ${name}: ${e.message}`); if (i) throw e; await stop(); driver = await start(); }
+    try { const r = await look(url, name, pics, done); until = Infinity; r.sec = Math.round((Date.now() - t) / 1000); return r; }
+    catch (e) { until = Infinity; console.log(`       ${name}: ${e.message}`); if (i >= (e instanceof NoTouch ? 2 : 1)) throw e; await stop(); driver = await start(); }
   }
 }
 async function stop() { if (S) await wd("DELETE", `/session/${S}`, undefined, 20000).catch(() => {}); S = ""; if (driver) { driver.kill(); await sleep(1500); } driver = null; }
 
-async function look(url, name, pics) {
+async function look(url, name, pics, done) {
   const bad = [];
   await wd("POST", `/session/${S}/url`, { url });
   await sleep(1200);
@@ -125,9 +129,11 @@ async function look(url, name, pics) {
     const small = all.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => (e.id || e.name || e.placeholder || e.tagName) + " " + getComputedStyle(e).fontSize);
     const e = all.find((x) => x.tagName !== "SELECT" && !x.closest("details:not([open])")); if (e) e.scrollIntoView({ block: "center", behavior: "instant" }); window.__f = e; return { n: all.length, small, tap: !!e }; });
   if (f.small.length) bad.push(`the iPhone zooms in on a tap, letters under 16 px: ${f.small.slice(0, 5).join(", ")}`);
-  if (f.tap) { await sleep(600); let at, was = ""; // parts further up can still grow, so wait until the field stands still on the screen
+  if (done.tap) bad.push(...done.tap); else if (f.tap) { const seen = []; await sleep(600); let at, was = ""; // parts further up can still grow, so wait until the field stands still on the screen
     for (let i = 0; i < 25; i++) { at = await run(() => { const e = window.__f, q = e.getBoundingClientRect(); if (q.top < 0 || q.bottom > innerHeight) e.scrollIntoView({ block: "center", behavior: "instant" }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }); if (at.join() === was && at[1] > 0 && at[1] < p.h) break; was = at.join(); await sleep(300); }
-     await tap(...at); await sleep(900); const z = await run(() => { const s = visualViewport.scale, a = document.activeElement && document.activeElement.tagName; document.activeElement.blur(); return { s, a }; }); if (z.s > p.vv + 0.02) bad.push(`tapping a field zooms in ${z.s.toFixed(2)} times`); if (!/INPUT|TEXTAREA/.test(z.a)) bad.push("tapping a field does not open it"); }
+     await tap(...at); await sleep(900); const z = await run(() => { const s = visualViewport.scale, a = document.activeElement && document.activeElement.tagName; document.activeElement.blur(); return { s, a }; }); await release(); const t = await touched("tap");
+    if (z.s > p.vv + 0.02) seen.push(`tapping a field zooms in ${z.s.toFixed(2)} times`); if (!/INPUT|TEXTAREA/.test(z.a)) seen.push(`tapping a field does not open it (aimed at ${at.map(Math.round)}, the page got ${t.join(", ")})`);
+    done.tap = seen; bad.push(...seen); await sleep(700); }
   // the level slider under a real finger
   const g = await run(() => { const s = document.getElementById("lv"); if (!s) return null; s.scrollIntoView({ block: "center", behavior: "instant" }); s.value = 10; s.dispatchEvent(new Event("input", { bubbles: true })); return 1; });
   let drag = 0;
@@ -136,7 +142,7 @@ async function look(url, name, pics) {
     const r = await run(() => { const s = document.getElementById("lv"), q = s.getBoundingClientRect(); window.__d = []; s.addEventListener("input", () => window.__d.push([+s.value, s.getBoundingClientRect().top, scrollY])); return { x: q.left, y: q.top + q.height / 2, w: q.width, top: q.top, sy: scrollY }; });
     const X = (v) => Math.round(r.x + 10 + (r.w - 20) * (v - 1) / 99), mv = [{ type: "pointerMove", duration: 0, x: X(10), y: Math.round(r.y) }, { type: "pointerDown", button: 0 }, { type: "pause", duration: 120 }];
     for (let v = 12; v <= 90; v += 2) mv.push({ type: "pointerMove", duration: 40, x: X(v), y: Math.round(r.y) });
-    await finger([...mv, { type: "pause", duration: 200 }, { type: "pointerUp", button: 0 }]); await sleep(500);
+    await finger([...mv, { type: "pause", duration: 200 }, { type: "pointerUp", button: 0 }]); await sleep(500); await release(); await touched("drag");
     const d = await run(() => ({ d: window.__d, v: +document.getElementById("lv").value })); drag = d.d.length;
     if (drag < 15) bad.push(`level slider: only ${drag} steps under a finger`);
     if (Math.abs(d.v - 90) > 6) bad.push(`level slider ends at ${d.v}, the finger at 90`);
@@ -165,7 +171,7 @@ try {
   for (const [k, page] of [["zoom", "hub-tools-max-hit"], ["wide", "hub-terms"], ["error", "hub-terms"], ["slider", "lich"]]) {
     let r; try { r = await check(`${at(page)}?plant=${k}`, "plant-" + k, false); } catch (e) { r = { bad: ["could not be checked: " + e.message] }; }
     const ok = r.bad.some((b) => PLANT[k][2].test(b));
-    if (!ok) failed++; console.log(ok ? `  ok   planted mistake noticed: ${k}, ${r.sec} s` : `  MISSED planted mistake: ${k} (saw: ${r.bad.join("; ") || "nothing"})`);
+    if (!ok) failed++; console.log(ok ? `  ok   planted mistake noticed: ${k}, ${r.sec} s (${r.bad.join("; ")})` : `  MISSED planted mistake: ${k} (saw: ${r.bad.join("; ") || "nothing"})`);
   }
   for (const j of todo) {
     let r; try { r = await check(j.url, j.name, true); } catch (e) { r = { name: j.name, bad: ["could not be checked: " + e.message], n: 0 }; }
