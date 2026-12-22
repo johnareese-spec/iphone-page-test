@@ -33,7 +33,8 @@ const ASK = {
     pics: [...document.images].filter((i) => i.complete && !i.naturalWidth && i.getAttribute("src") && i.getClientRects().length).map((i) => i.getAttribute("src").slice(0, 80)) }; },
   fields() { const all = [...document.querySelectorAll("input,select,textarea")].filter((e) => !["range", "checkbox", "radio", "file", "hidden", "button"].includes(e.type) && e.getClientRects().length && !e.disabled && e.tabIndex >= 0 && e.getBoundingClientRect().right > 0 && !e.closest("[aria-hidden=true]"));
     const small = all.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => (e.id || e.name || e.placeholder || e.tagName) + " " + getComputedStyle(e).fontSize);
-    const e = all.find((x) => x.tagName !== "SELECT" && !x.closest("details:not([open])")); if (e) e.scrollIntoView({ block: "center", behavior: "instant" }); window.__f = e; return { n: all.length, small, tap: !!e }; },
+    const can = all.filter((x) => x.tagName !== "SELECT" && !x.closest("details:not([open])")), e = can.find((x) => parseFloat(getComputedStyle(x).fontSize) < 16) || can[0]; // a small one first: that is the one that zooms
+    if (e) e.scrollIntoView({ block: "center", behavior: "instant" }); window.__f = e; return { n: all.length, small, tap: !!e }; },
   where() { const e = window.__f, q = e.getBoundingClientRect(); if (q.top < 0 || q.bottom > innerHeight) e.scrollIntoView({ block: "center", behavior: "instant" }); const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, o = document.elementFromPoint(x, y); return { x, y, on: o && (o === e || e.contains(o) || (o.closest("label") && o.closest("label").control === e)) ? "" : o ? o.tagName + (o.id ? "#" + o.id : "") + (o.className && o.className.baseVal === undefined ? "." + o.className : "") : "nothing" }; },
   zoomed() { return visualViewport.scale; },
   tapped() { const s = visualViewport.scale, a = document.activeElement; const r = { s, a: a ? a.tagName : "", same: a === window.__f }; if (a) a.blur(); return r; },
@@ -215,7 +216,7 @@ async function look(url, name, pics, done) {
     const z = await run("tapped");
     if (z.s > p.vv + 0.02) seen.push(`tapping a field zooms in ${z.s.toFixed(2)} times`);
     if (!z.same) seen.push(`tapping a field does not open it (${at.on ? `${at.on} lies on top of it, ` : ""}the finger was on ${t.on})`);
-    if (f.small.length) console.log(`       ${name}: a tap on ${t.on} (${f.small[0]} is the first small one) zoomed to ${z.s.toFixed(3)}`);
+    if (f.small.length) console.log(`       ${name}: a tap on ${t.on} zoomed to ${z.s.toFixed(3)}`);
     done.tap = seen;
   }
   if (done.tap) bad.push(...done.tap);
