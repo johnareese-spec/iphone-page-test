@@ -32,6 +32,7 @@ jobs:
           xcrun simctl list devices available | grep -E "^--|iPhone" | tail -30
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; l=[(k,x) for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')]; k=l[-1][0]; p=[x for a,x in l if a==k]; p.sort(key=lambda x:('Pro' in x['name'] or 'Air' in x['name'],x['name'])); print(p[0]['udid']); print(p[0]['name'],k,file=sys.stderr)")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
+          time swiftc -o /tmp/touch touch.swift # before the phone starts, which takes the whole machine
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID"
           sudo safaridriver --enable

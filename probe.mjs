@@ -9,18 +9,7 @@ http.createServer((q, r) => { if (q.url.startsWith("/felt?")) { felt.push(decode
 const wd = async (m, u, b) => { const r = await fetch(`http://127.0.0.1:${P}${u}`, { method: m, headers: { "content-type": "application/json" }, body: b && JSON.stringify(b), signal: AbortSignal.timeout(60000) }), j = await r.json(); if (j.value && j.value.error) throw new Error(j.value.error + ": " + j.value.message); return j.value; };
 const report = async (name, f) => { felt = []; let e = ""; const t = Date.now(); try { await f(); } catch (x) { e = " ERROR " + String(x.message).split("\n")[0].slice(0, 200); } await sleep(2500); console.log(`${name} (${Date.now() - t} ms):${e}\n    ${felt.length > 14 ? [...felt.slice(0, 9), "... " + felt.length, ...felt.slice(-4)].join("\n    ") : felt.join("\n    ") || "nothing"}`); };
 const sh = (c, ...a) => execFileSync(c, a, { encoding: "utf8", timeout: 90000 }).trim();
-// without the driver: a click on the simulator's window, which the phone gets as a finger
-const swift = `import Cocoa
-let a = CommandLine.arguments, l = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
-for w in l { print(w["kCGWindowOwnerName"] ?? "", w["kCGWindowBounds"] ?? "") }
-guard let w = l.first(where: { ($0["kCGWindowOwnerName"] as? String) == "Simulator" && (($0["kCGWindowBounds"] as! [String: Any])["Height"] as! Double) > 300 }) else { print("no window"); exit(1) }
-let b = w["kCGWindowBounds"] as! [String: Any], x = b["X"] as! Double, y = b["Y"] as! Double, W = b["Width"] as! Double, H = b["Height"] as! Double
-func at(_ i: Int) -> CGPoint { CGPoint(x: x + W * Double(a[i])!, y: y + H * Double(a[i + 1])!) }
-func ev(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(30000) }
-let p = at(1); ev(.mouseMoved, p); ev(.leftMouseDown, p); usleep(80000)
-var e = p; if a.count > 3 { let q = at(3); for i in 1...30 { e = CGPoint(x: p.x + (q.x - p.x) * Double(i) / 30, y: p.y + (q.y - p.y) * Double(i) / 30); ev(.leftMouseDragged, e) } }
-ev(.leftMouseUp, e); print("trusted", AXIsProcessTrusted(), "from", p, "to", e)`;
-import fs from "node:fs"; fs.writeFileSync("/tmp/touch.swift", swift); console.log(sh("swiftc", "-o", "/tmp/touch", "/tmp/touch.swift") || "touch tool built");
+// without the driver: touch.swift clicks on the simulator's window, which the phone gets as a finger
 await report("plain Safari opens the page", async () => { sh("xcrun", "simctl", "openurl", UDID, "http://127.0.0.1:4800/"); await sleep(8000); });
 await report("front", async () => { sh("open", "-a", "Simulator"); await sleep(1500); });
 for (const y of [0.3, 0.38, 0.46, 0.54]) await report("window click at " + y, async () => console.log(sh("/tmp/touch", "0.5", String(y))));
