@@ -40,7 +40,7 @@ jobs:
           for i in 1 2 3 4 5 6; do xcrun simctl openurl "$UDID" "http://127.0.0.1:9/" && break; sleep 10; done
           sleep 20
       - name: Open the pages
-        run: node iphone.mjs --only="$ONLY"
+        run: if [ "$ONLY" = probe ]; then node probe.mjs; else node iphone.mjs --only="$ONLY"; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
