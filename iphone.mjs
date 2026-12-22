@@ -154,7 +154,7 @@ async function start() {
     S = v.sessionId; console.log("browser: Chrome " + v.capabilities.browserVersion); return;
   }
   if (!fs.existsSync("/tmp/touch")) execFileSync("swiftc", ["-o", "/tmp/touch", path.join(HERE, "touch.swift")], { stdio: "inherit", timeout: 300000 });
-  execFileSync("open", ["-a", "Simulator"], { timeout: 60000 }); await sleep(1500);
+  try { execFileSync("open", ["-a", "Simulator"], { timeout: 120000 }); } catch (e) { console.log("       the Simulator is slow to come forward"); } await sleep(1500);
   await open(blank); await sleep(1500);
   if (corner) return;
   // two taps on an empty page tell where the page begins and how large the window shows it (small Mac screens shrink the phone)
@@ -215,6 +215,7 @@ async function look(url, name, pics, done) {
     const z = await run("tapped");
     if (z.s > p.vv + 0.02) seen.push(`tapping a field zooms in ${z.s.toFixed(2)} times`);
     if (!z.same) seen.push(`tapping a field does not open it (${at.on ? `${at.on} lies on top of it, ` : ""}the finger was on ${t.on})`);
+    if (f.small.length) console.log(`       ${name}: a tap on ${t.on} (${f.small[0]} is the first small one) zoomed to ${z.s.toFixed(3)}`);
     done.tap = seen;
   }
   if (done.tap) bad.push(...done.tap);
