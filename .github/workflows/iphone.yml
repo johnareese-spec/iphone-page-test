@@ -6,14 +6,19 @@ on:
       only:
         description: "Pages to open, such as =hub,lich,route (empty: all)"
         default: "=hub,lich,shadow,hub-tools-route,hub-tools-max-hit"
+      mac:
+        description: "Mac to use; when GitHub has none free, try the other"
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
 permissions:
   contents: read
 concurrency:
-  group: iphone
+  group: iphone-${{ inputs.mac }}
   cancel-in-progress: true
 jobs:
   iphone:
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 35
     env:
       LIVE: "1"
