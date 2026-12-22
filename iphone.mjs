@@ -131,10 +131,10 @@ const touch = (...a) => limited(new Promise((ok, no) => execFile("/tmp/touch", a
 const chromeFinger = (x, y, x2) => { const a = [{ type: "pointerMove", duration: 0, x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 }, { type: "pause", duration: 100 }]; if (x2 !== undefined) for (let i = 1; i <= 40; i++) a.push({ type: "pointerMove", duration: 40, x: Math.round(x + (x2 - x) * i / 40), y: Math.round(y) }); return wd("POST", `/session/${S}/actions`, { actions: [{ type: "pointer", id: "finger", parameters: { pointerType: "touch" }, actions: [...a, { type: "pointerUp", button: 0 }] }] }); };
 async function finger(what, x, y, x2) {
   await run("touches");
-  if (CHROME) await chromeFinger(x, y, x2); else await touch(corner.x + x, corner.y + y, ...(x2 === undefined ? [] : [corner.x + x2, corner.y + y, 40]));
+  if (CHROME) await chromeFinger(x, y, x2); else await touch(corner.x + x * corner.z, corner.y + y * corner.z, ...(x2 === undefined ? [] : [corner.x + x2 * corner.z, corner.y + y * corner.z, 40]));
   await sleep(1200); const t = await run("touches"), a = t.find((q) => q.k === "touchstart");
   if (!a) throw new NoTouch(`the ${what} never reached the page`);
-  if (Math.hypot(a.x - x, a.y - y) > 8) { if (!CHROME) corner = { x: corner.x + x - a.x, y: corner.y + y - a.y }; throw new NoTouch(`the ${what} was meant for ${Math.round(x)},${Math.round(y)} and landed at ${Math.round(a.x)},${Math.round(a.y)}`); }
+  if (Math.hypot(a.x - x, a.y - y) > 8) { if (!CHROME) corner = { z: corner.z, x: corner.x + (x - a.x) * corner.z, y: corner.y + (y - a.y) * corner.z }; throw new NoTouch(`the ${what} was meant for ${Math.round(x)},${Math.round(y)} and landed at ${Math.round(a.x)},${Math.round(a.y)}`); }
   if (!t.some((q) => q.k === "touchend")) throw new NoTouch(`the ${what} was not lifted (${t.map((q) => q.k).join(", ")})`);
   return a;
 }
@@ -150,13 +150,12 @@ async function start() {
   execFileSync("open", ["-a", "Simulator"], { timeout: 60000 }); await sleep(1500);
   await open(blank); await sleep(1500);
   if (corner) return;
-  // two taps on an empty page tell where the page begins, and that a point there is a point here
-  const [w, h] = await touch(200, 400); await sleep(1500);
-  const one = (await run("touches")).find((q) => q.k === "touchstart"); if (!one) throw new Error("the finger does not reach the phone");
-  await touch(300, 600); await sleep(1500); const two = (await run("touches")).find((q) => q.k === "touchstart");
-  if (!two || Math.abs(two.x - one.x - 100) > 2 || Math.abs(two.y - one.y - 200) > 2) throw new Error(`the phone's window is not shown at its real size: ${JSON.stringify([one, two])}`);
-  corner = { x: 200 - one.x, y: 400 - one.y }; const f = await run("facts");
-  console.log(`phone: Safari ${f.w}x${f.h}, window ${w}x${h}, the page begins at ${Math.round(corner.x)},${Math.round(corner.y)}`);
+  // two taps on an empty page tell where the page begins and how large the window shows it (small Mac screens shrink the phone)
+  const [w, h] = await touch(), spot = async (x, y) => { await touch(x, y); await sleep(1500); const t = (await run("touches")).find((q) => q.k === "touchstart"); if (!t) throw new Error(`the finger does not reach the phone at ${x},${y} of ${w}x${h}`); return t; };
+  const ax = Math.round(w * 0.3), ay = Math.round(h * 0.35), bx = Math.round(w * 0.7), by = Math.round(h * 0.6), one = await spot(ax, ay), two = await spot(bx, by);
+  const zx = (bx - ax) / (two.x - one.x), zy = (by - ay) / (two.y - one.y); if (!(zx > 0.2) || Math.abs(zx / zy - 1) > 0.03) throw new Error(`the taps don't fit together: ${JSON.stringify([w, h, one, two])}`);
+  const z = (zx + zy) / 2; corner = { z, x: ax - one.x * z, y: ay - one.y * z }; const f = await run("facts");
+  console.log(`phone: Safari ${f.w}x${f.h}, window ${w}x${h} at ${Math.round(z * 100)}%, the page begins at ${Math.round(corner.x)},${Math.round(corner.y)}`);
 }
 async function stop() { if (S) await wd("DELETE", `/session/${S}`).catch(() => {}); S = ""; if (driver) { driver.kill(); await sleep(500); } driver = null; page = null; if (!CHROME) { await simctl("terminate", UDID, "com.apple.mobilesafari").catch(() => {}); await sleep(1500); } }
 
