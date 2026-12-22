@@ -158,7 +158,7 @@ async function start() {
   await open(blank); await sleep(1500);
   if (corner) return;
   // two taps on an empty page tell where the page begins and how large the window shows it (small Mac screens shrink the phone)
-  const [w, h] = await touch(), spot = async (x, y) => { await touch(x, y); await sleep(1500); const t = (await run("touches")).find((q) => q.k === "touchstart"); if (!t) throw new Error(`the finger does not reach the phone at ${x},${y} of ${w}x${h}`); return t; };
+  const [w, h] = await touch(), spot = async (x, y) => { let t; for (let i = 0; i < 5 && !t; i++) { await touch(x, y); await sleep(1500 + i * 3000); t = (await run("touches")).find((q) => q.k === "touchstart"); } if (!t) throw new Error(`the finger does not reach the phone at ${x},${y} of ${w}x${h}`); return t; };
   const ax = Math.round(w * 0.3), ay = Math.round(h * 0.35), bx = Math.round(w * 0.7), by = Math.round(h * 0.6), one = await spot(ax, ay), two = await spot(bx, by);
   const zx = (bx - ax) / (two.x - one.x), zy = (by - ay) / (two.y - one.y); if (!(zx > 0.2) || Math.abs(zx / zy - 1) > 0.03) throw new Error(`the taps don't fit together: ${JSON.stringify([w, h, one, two])}`);
   const z = (zx + zy) / 2; corner = { z, x: ax - one.x * z, y: ay - one.y * z }; const f = await run("facts");
