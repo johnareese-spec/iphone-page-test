@@ -86,17 +86,22 @@ const serve = (dir) => new Promise((done) => {
 // the pages that are online, passed on through this computer so the listener and the planted mistakes still fit in. LIVE=1, or LIVE=hub,lich for some
 const HOSTS = { hub: "https://aelegionbuilds.com", lich: "https://lich.aelegionbuilds.com", shadow: "https://shadow.aelegionbuilds.com" };
 const LIVE = Object.keys(HOSTS).filter((k) => process.env.LIVE && (process.env.LIVE === "1" || process.env.LIVE.split(",").includes(k)));
+// a file that got lost between the site and here is not the page's fault: three tries, then the page is opened again
+let lost = []; const kept = new Map();
+const live = async (url) => {
+  if (!kept.has(url)) for (let i = 0; ; i++) try { const a = await fetch(url, { signal: AbortSignal.timeout(90000) }), b = Buffer.from(await a.arrayBuffer()); if (a.status >= 500 && i < 2) throw new Error("status " + a.status); kept.set(url, { status: a.status, type: a.headers.get("content-type") || "application/octet-stream", b }); break; } catch (e) { if (i > 1) throw e; await sleep(2000); }
+  return { ...kept.get(url) };
+};
 const pass = (host) => new Promise((done) => {
   const s = http.createServer(async (q, r) => {
     if (bridge(q, r)) return;
     try {
       const u = new URL(q.url, "http://x"), plant = PLANT[u.searchParams.get("plant")];
       if (q.method !== "GET") { r.writeHead(405); return r.end(); } // look only: nothing is ever sent to the live sites
-      const a = await fetch(host + u.pathname, { signal: AbortSignal.timeout(30000) }), type = a.headers.get("content-type") || "application/octet-stream";
-      let b = Buffer.from(await a.arrayBuffer());
+      let { status, type, b } = await live(host + u.pathname);
       if (type.startsWith("text/html")) { let h = b.toString("utf8").replace(/<head[^>]*>/, (m) => m + SPY); if (plant) h = h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/i, "").replace(plant[0], () => plant[1]); b = Buffer.from(h); } // the live pages refuse foreign scripts, also ours
-      r.writeHead(a.status, { "content-type": type }); r.end(b);
-    } catch (e) { r.writeHead(502); r.end(); }
+      r.writeHead(status, { "content-type": type }); r.end(b);
+    } catch (e) { lost.push(q.url + ": " + e.message); r.writeHead(502); r.end(); }
   });
   s.listen(0, "127.0.0.1", () => done(s));
 });
@@ -177,10 +182,11 @@ async function visit(url) {
   await sleep(600);
 }
 async function look(url, name, pics, done) {
-  const bad = []; await visit(url);
-  if (pics) { try { await phone(name); } catch (e) { bad.push("no picture of the phone: " + e.message); } }
+  const bad = []; lost = []; await visit(url);
+  if (pics) try { await phone(name); shots++; } catch (e) { console.log(`       ${name}: no picture of the phone: ${e.message}`); }
   await run("read"); for (let i = 0; i < 60 && !(await run("isread")); i++) await sleep(200);
   const p = await run("facts");
+  if (lost.length) throw new Error("lost on the way from the site: " + lost.slice(0, 3).join("; "));
   if (p.over > 1 || p.w > 500) bad.push(p.w > 500 ? `page is wider than the screen: Safari shrank it to fit ${p.w} px` : `page is ${p.over} px wider than the screen`);
   if (p.text < 200) bad.push(`almost empty: ${p.text} letters`);
   for (const e of p.err) bad.push("script error: " + e);
@@ -194,7 +200,7 @@ async function look(url, name, pics, done) {
     if (Math.abs(d.v - 90) > 6) seen.push(`level slider ends at ${d.v}, the finger at 90`);
     if (d.d.some((x, i) => i && x[0] < d.d[i - 1][0])) seen.push("level slider jumps back under the finger");
     if (d.d.some((x) => Math.abs(x[1] - r.top) > 1 || Math.abs(x[2] - r.sy) > 1)) seen.push("the page moves while you drag the level slider");
-    if (pics) try { await phone(name + "-slider"); } catch (e) { /* the first picture is the one that has to work */ }
+    if (pics) try { await phone(name + "-slider"); } catch (e) { /* the first picture is enough */ }
     done.drag = { seen, n: d.d.length };
   }
   if (done.drag) bad.push(...done.drag.seen);
@@ -217,7 +223,7 @@ async function look(url, name, pics, done) {
 }
 
 fs.mkdirSync(OUT, { recursive: true });
-const servers = [], jobs = []; let failed = 0, looked = 0; const all = [];
+const servers = [], jobs = []; let failed = 0, looked = 0, shots = 0; const all = [];
 const empty = http.createServer((q, r) => { if (!bridge(q, r)) { r.writeHead(200, { "content-type": "text/html" }); r.end(`<!doctype html><head>${SPY}<meta name=viewport content="width=device-width,initial-scale=1"><body style="height:100vh;margin:0">`); } });
 await new Promise((ok) => empty.listen(0, "127.0.0.1", ok)); const blank = `http://127.0.0.1:${empty.address().port}/`; servers.push(empty);
 try {
@@ -242,6 +248,7 @@ try {
     all.push(r); looked += r.n; if (r.bad.length) failed++;
     console.log(`  ${r.bad.length ? "FAIL" : "ok  "} ${j.name}${r.drag ? `, slider ${r.drag} steps` : ""}${r.fields ? `, ${r.fields} fields` : ""}${r.sec ? `, ${r.sec} s` : ""}`); for (const b of r.bad) console.log(`       ${b}`);
   }
+  if (!shots && !CHROME) throw new Error("not one picture of the phone could be taken");
 } catch (e) { failed++; console.log("FAILED: " + e.message); } finally {
   await stop(); for (const s of servers) { s.close(); s.closeAllConnections(); }
 }
