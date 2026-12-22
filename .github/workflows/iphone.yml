@@ -1,0 +1,44 @@
+# Opens our live pages in the Safari of a simulated iPhone. Started by hand.
+name: Real iPhone Safari
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Pages to open, such as =hub,lich,route (empty: all)"
+        default: "=hub,lich,shadow,hub-tools-route,hub-tools-max-hit"
+permissions:
+  contents: read
+concurrency:
+  group: iphone
+  cancel-in-progress: true
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      LIVE: "1"
+      ONLY: ${{ inputs.only }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Start an iPhone
+        run: |
+          xcrun simctl list devices available | grep -E "^--|iPhone" | tail -30
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; l=[(k,x) for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')]; k=l[-1][0]; p=[x for a,x in l if a==k]; p.sort(key=lambda x:('Pro' in x['name'] or 'Air' in x['name'],x['name'])); print(p[0]['udid']); print(p[0]['name'],k,file=sys.stderr)")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID"
+          sudo safaridriver --enable
+          # the first start of Safari on a fresh machine takes longer than the driver waits, so start it here
+          open -a Simulator --args -CurrentDeviceUDID "$UDID"
+          for i in 1 2 3 4 5 6; do xcrun simctl openurl "$UDID" "about:blank" && break; sleep 10; done
+          sleep 20
+      - name: Open the pages
+        run: node iphone.mjs --only="$ONLY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: iphone
+          path: iphone-shots
+          retention-days: 7
