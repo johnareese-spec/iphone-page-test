@@ -19,7 +19,7 @@ concurrency:
 jobs:
   iphone:
     runs-on: ${{ inputs.mac }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       LIVE: "1"
       ONLY: ${{ inputs.only }}
@@ -38,7 +38,8 @@ jobs:
           # the first start of Safari on a fresh machine is slow, so do it here
           open -a Simulator --args -CurrentDeviceUDID "$UDID"
           for i in 1 2 3 4 5 6; do xcrun simctl openurl "$UDID" "http://127.0.0.1:9/" && break; sleep 10; done
-          sleep 20
+          # a fresh phone tidies up for minutes and slows everything down; wait for quiet, 4 minutes at most
+          for i in $(seq 24); do L=$(sysctl -n vm.loadavg | awk '{print int($2)}'); echo "load $L"; [ "$L" -lt 6 ] && break; sleep 10; done
       - name: Open the pages
         run: node iphone.mjs --only="$ONLY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

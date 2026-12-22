@@ -11,6 +11,7 @@
 // Pictures and iphone.json land in OUT (default: iphone-shots). First it opens four pages with a planted mistake:
 // if it misses one, or sees it for another reason, the run fails.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { execFileSync, spawn, execFile } from "node:child_process";
@@ -34,6 +35,7 @@ const ASK = {
     const small = all.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => (e.id || e.name || e.placeholder || e.tagName) + " " + getComputedStyle(e).fontSize);
     const e = all.find((x) => x.tagName !== "SELECT" && !x.closest("details:not([open])")); if (e) e.scrollIntoView({ block: "center", behavior: "instant" }); window.__f = e; return { n: all.length, small, tap: !!e }; },
   where() { const e = window.__f, q = e.getBoundingClientRect(); if (q.top < 0 || q.bottom > innerHeight) e.scrollIntoView({ block: "center", behavior: "instant" }); const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, o = document.elementFromPoint(x, y); return { x, y, on: o && (o === e || e.contains(o) || (o.closest("label") && o.closest("label").control === e)) ? "" : o ? o.tagName + (o.id ? "#" + o.id : "") + (o.className && o.className.baseVal === undefined ? "." + o.className : "") : "nothing" }; },
+  zoomed() { return visualViewport.scale; },
   tapped() { const s = visualViewport.scale, a = document.activeElement; const r = { s, a: a ? a.tagName : "", same: a === window.__f }; if (a) a.blur(); return r; },
   slider() { const s = document.getElementById("lv"); if (!s) return null; s.scrollIntoView({ block: "center", behavior: "instant" }); s.value = 10; s.dispatchEvent(new Event("input", { bubbles: true })); return 1; },
   watch() { const s = document.getElementById("lv"), q = s.getBoundingClientRect(); window.__d = []; s.addEventListener("input", () => window.__d.push([+s.value, s.getBoundingClientRect().top, scrollY])); return { x: q.left, y: q.top + q.height / 2, w: q.width, top: q.top, sy: scrollY }; },
@@ -101,12 +103,12 @@ const pass = (host) => new Promise((done) => {
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => ["node_modules", "netlify", "assets", "art"].includes(e.name) ? [] : e.isDirectory() ? walk(path.join(d, e.name)) : e.name === "index.html" ? [d] : []);
 
 /* ---- the browser: plain Safari on the phone, or Chrome for a try-out ---- */
-// one slow answer may take 45 seconds, one page 3 minutes: a phone that hangs must cost minutes, not the whole run
+// one slow answer may take 2.5 minutes, one page 6: the lent Mac itself stands still for that long now and then
 let until = Infinity;
-const limited = async (p, ms, what) => { const t = Date.now(), left = Math.min(ms, until - t); if (left <= 0) throw new Error("the page took too long"); let h; try { return await Promise.race([p, new Promise((_, no) => { h = setTimeout(() => no(new Error(`no answer in ${Math.round(left / 1000)} s: ${what}`)), left); })]); } finally { clearTimeout(h); if (Date.now() - t > 5000) console.log(`       (slow: ${((Date.now() - t) / 1000).toFixed(1)} s, ${what})`); } };
+const limited = async (p, ms, what) => { const t = Date.now(), left = Math.min(ms, until - t); if (left <= 0) throw new Error("the page took too long"); let h; try { return await Promise.race([p, new Promise((_, no) => { h = setTimeout(() => no(new Error(`no answer in ${Math.round(left / 1000)} s: ${what}`)), left); })]); } finally { clearTimeout(h); if (Date.now() - t > 5000) console.log(`       (slow: ${((Date.now() - t) / 1000).toFixed(1)} s, ${what}; load ${os.loadavg()[0].toFixed(0)}, ${Math.round(os.freemem() / 1048576)} MB free)`); } };
 async function run(f, ...args) {
   const p = page, n = ++asked; if (!p) throw new Error("no page is open");
-  const a = await limited(new Promise((done) => { p.said = { n, done }; const m = { f, args, n }; if (p.wait) { const w = p.wait; p.wait = null; w.end(JSON.stringify(m)); } else p.todo = m; }), 45000, f);
+  const a = await limited(new Promise((done) => { p.said = { n, done }; const m = { f, args, n }; if (p.wait) { const w = p.wait; p.wait = null; w.end(JSON.stringify(m)); } else p.todo = m; }), 150000, f);
   if (a.e) throw new Error(`${f}: ${a.e}`); return a.v;
 }
 const simctl = (...a) => limited(new Promise((ok, no) => execFile("xcrun", ["simctl", ...a], { timeout: 90000 }, (e, o, x) => e ? no(new Error(`simctl ${a[0]}: ${String(x).trim().split("\n").pop()}`)) : ok(o))), 90000, "simctl " + a[0]);
@@ -118,7 +120,7 @@ async function open(url) {
   if (CHROME) await wd("POST", `/session/${S}/url`, { url });
   else if (page) await run("go", url); // in the same tab, so pages don't pile up behind each other
   else await simctl("openurl", UDID, url);
-  await limited((async () => { while (!(page && page.id !== old && page.at === at)) await sleep(100); })(), 60000, "opening " + at);
+  await limited((async () => { while (!(page && page.id !== old && page.at === at)) await sleep(100); })(), 150000, "opening " + at);
 }
 // the whole phone with Safari's own bars, which a page can't see
 const phone = async (name) => { if (!CHROME) await simctl("io", UDID, "screenshot", path.join(OUT, name + ".png")); };
@@ -127,7 +129,7 @@ const phone = async (name) => { if (!CHROME) await simctl("io", UDID, "screensho
 // a touch that didn't arrive where it was sent is a mistake of this script, never of the page
 class NoTouch extends Error {}
 let corner = null; // where the page begins inside the phone's window; found with a tap on an empty page
-const touch = (...a) => limited(new Promise((ok, no) => execFile("/tmp/touch", a.map(String), { timeout: 40000 }, (e, o) => e ? no(new Error("touch tool: " + (o || e.message).trim())) : ok(o.trim().split(" ").map(Number)))), 45000, "touch");
+const touch = (...a) => limited(new Promise((ok, no) => execFile("/tmp/touch", a.map(String), { timeout: 120000 }, (e, o) => e ? no(new Error("touch tool: " + (o || e.message).trim())) : ok(o.trim().split(" ").map(Number)))), 130000, "touch");
 const chromeFinger = (x, y, x2) => { const a = [{ type: "pointerMove", duration: 0, x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 }, { type: "pause", duration: 100 }]; if (x2 !== undefined) for (let i = 1; i <= 40; i++) a.push({ type: "pointerMove", duration: 40, x: Math.round(x + (x2 - x) * i / 40), y: Math.round(y) }); return wd("POST", `/session/${S}/actions`, { actions: [{ type: "pointer", id: "finger", parameters: { pointerType: "touch" }, actions: [...a, { type: "pointerUp", button: 0 }] }] }); };
 async function finger(what, x, y, x2) {
   await run("touches");
@@ -163,7 +165,7 @@ async function stop() { if (S) await wd("DELETE", `/session/${S}`).catch(() => {
 async function check(url, name, pics) {
   const t = Date.now(), done = {}; // what worked is not done again
   for (let i = 0; ; i++) {
-    until = Date.now() + 180000;
+    until = Date.now() + 360000;
     try { const r = await look(url, name, pics, done); until = Infinity; r.sec = Math.round((Date.now() - t) / 1000); return r; }
     catch (e) { until = Infinity; console.log(`       ${name}: ${e.message}`); if (i >= (e instanceof NoTouch ? 2 : 1)) throw e; await stop(); await start(); }
   }
@@ -202,7 +204,9 @@ async function look(url, name, pics, done) {
   if (f.tap && !done.tap) {
     const seen = []; let at, was = ""; await sleep(600); // parts further up can still grow, so wait until the field stands still on the screen
     for (let i = 0; i < 25; i++) { at = await run("where"); const k = at.x + "," + at.y; if (k === was && at.y > 0 && at.y < p.h) break; was = k; await sleep(300); }
-    const t = await finger("tap", at.x, at.y), z = await run("tapped");
+    const t = await finger("tap", at.x, at.y); let was2 = p.vv; // the keyboard comes first, then the zoom; give a busy Mac 5 seconds, and wait until it stands still
+    for (let i = 0, v; i < 10; i++) { v = await run("zoomed"); if (v > p.vv + 0.02 && v === was2) break; was2 = v; await sleep(500); }
+    const z = await run("tapped");
     if (z.s > p.vv + 0.02) seen.push(`tapping a field zooms in ${z.s.toFixed(2)} times`);
     if (!z.same) seen.push(`tapping a field does not open it (${at.on ? `${at.on} lies on top of it, ` : ""}the finger was on ${t.on})`);
     done.tap = seen;
