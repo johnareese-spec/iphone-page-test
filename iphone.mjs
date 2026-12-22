@@ -60,8 +60,16 @@ const pass = (host) => new Promise((done) => {
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => ["node_modules", "netlify", "assets", "art"].includes(e.name) ? [] : e.isDirectory() ? walk(path.join(d, e.name)) : e.name === "index.html" ? [d] : []);
 
 /* ---- the browser, through the driver that comes with macOS (or chromedriver) ---- */
-async function wd(method, url, body) {
-  const r = await fetch(`http://127.0.0.1:${PORT}${url}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(180000) });
+// one slow answer may take 45 seconds, one page 3 minutes: a phone that hangs must cost minutes, not the whole run
+let until = Infinity;
+async function wd(method, url, body, limit = 45000) {
+  const t = Date.now(), left = Math.min(limit, until - t); if (left <= 0) throw new Error("the page took too long");
+  try { return await ask(method, url, body, left); }
+  catch (e) { throw e.name === "TimeoutError" ? new Error(`no answer in ${Math.round((Date.now() - t) / 1000)} s to ${url.split("/").slice(3).join("/") || url}`) : e; }
+  finally { const d = Date.now() - t; if (d > 5000) console.log(`       (slow: ${(d / 1000).toFixed(1)} s for ${method} ${url.split("/").slice(3).join("/") || url}${body && body.script ? " " + body.script.slice(0, 70) : ""})`); }
+}
+async function ask(method, url, body, ms) {
+  const r = await fetch(`http://127.0.0.1:${PORT}${url}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
   const j = await r.json(); if (j.value && j.value.error) throw new Error(`${j.value.error}: ${String(j.value.message).split("\n")[0]}`);
   return j.value;
 }
@@ -78,10 +86,21 @@ async function start() {
   for (let i = 0; i < 50; i++) { try { await wd("GET", "/status"); break; } catch (e) { await sleep(200); } }
   const caps = CHROME ? { browserName: "chrome", "goog:chromeOptions": { binary: process.env.CHROME_BIN || "/opt/pw-browsers/chromium", args: ["--headless=new", "--no-sandbox"], mobileEmulation: { deviceMetrics: { width: 390, height: 760, pixelRatio: 2, touch: true } } } }
     : { browserName: "Safari", platformName: "iOS", "safari:useSimulator": true, "safari:deviceUDID": process.env.UDID };
-  for (let i = 0; ; i++) { try { const v = await wd("POST", "/session", { capabilities: { alwaysMatch: caps } }); S = v.sessionId; console.log("browser:", v.capabilities.browserName, v.capabilities.browserVersion, v.capabilities.platformName, v.capabilities["safari:deviceName"] || "", v.capabilities["safari:platformVersion"] || ""); return p; } catch (e) { if (i > 2) { p.kill(); throw e; } console.log("no session yet:", e.message); await sleep(5000); } }
+  for (let i = 0; ; i++) { try { const v = await wd("POST", "/session", { capabilities: { alwaysMatch: caps } }, 180000); S = v.sessionId; console.log("browser:", v.capabilities.browserName, v.capabilities.browserVersion, v.capabilities.platformName, v.capabilities["safari:deviceName"] || "", v.capabilities["safari:platformVersion"] || ""); return p; } catch (e) { if (i > 2) { p.kill(); throw e; } console.log("no session yet:", e.message); await sleep(5000); } }
 }
 
+// a phone that stopped answering gets a new session, and the page one more try
 async function check(url, name, pics) {
+  const t = Date.now();
+  for (let i = 0; ; i++) {
+    until = Date.now() + 180000;
+    try { const r = await look(url, name, pics); until = Infinity; r.sec = Math.round((Date.now() - t) / 1000); return r; }
+    catch (e) { until = Infinity; console.log(`       ${name}: ${e.message}`); if (i) throw e; await stop(); driver = await start(); }
+  }
+}
+async function stop() { if (S) await wd("DELETE", `/session/${S}`, undefined, 20000).catch(() => {}); S = ""; if (driver) { driver.kill(); await sleep(1500); } driver = null; }
+
+async function look(url, name, pics) {
   const bad = [];
   await wd("POST", `/session/${S}/url`, { url });
   await sleep(1200);
@@ -144,16 +163,17 @@ try {
   if (!todo.length) throw new Error("no pages to check");
   driver = await start();
   for (const [k, page] of [["zoom", "hub-tools-max-hit"], ["wide", "hub-terms"], ["error", "hub-terms"], ["slider", "lich"]]) {
-    const r = await check(`${at(page)}?plant=${k}`, "plant-" + k, false), ok = r.bad.some((b) => PLANT[k][2].test(b));
-    if (!ok) failed++; console.log(ok ? `  ok   planted mistake noticed: ${k}` : `  MISSED planted mistake: ${k} (saw: ${r.bad.join("; ") || "nothing"})`);
+    let r; try { r = await check(`${at(page)}?plant=${k}`, "plant-" + k, false); } catch (e) { r = { bad: ["could not be checked: " + e.message] }; }
+    const ok = r.bad.some((b) => PLANT[k][2].test(b));
+    if (!ok) failed++; console.log(ok ? `  ok   planted mistake noticed: ${k}, ${r.sec} s` : `  MISSED planted mistake: ${k} (saw: ${r.bad.join("; ") || "nothing"})`);
   }
   for (const j of todo) {
     let r; try { r = await check(j.url, j.name, true); } catch (e) { r = { name: j.name, bad: ["could not be checked: " + e.message], n: 0 }; }
     all.push(r); looked += r.n; if (r.bad.length) failed++;
-    console.log(`  ${r.bad.length ? "FAIL" : "ok  "} ${j.name}${r.drag ? `, slider ${r.drag} steps` : ""}${r.fields ? `, ${r.fields} fields` : ""}`); for (const b of r.bad) console.log(`       ${b}`);
+    console.log(`  ${r.bad.length ? "FAIL" : "ok  "} ${j.name}${r.drag ? `, slider ${r.drag} steps` : ""}${r.fields ? `, ${r.fields} fields` : ""}${r.sec ? `, ${r.sec} s` : ""}`); for (const b of r.bad) console.log(`       ${b}`);
   }
 } catch (e) { failed++; console.log("FAILED: " + e.message); } finally {
-  if (S) await wd("DELETE", `/session/${S}`).catch(() => {}); if (driver) driver.kill(); for (const s of servers) s.close();
+  await stop(); for (const s of servers) s.close();
 }
 fs.writeFileSync(path.join(OUT, "iphone.json"), JSON.stringify(all, null, 1));
 console.log(failed ? `${failed} FAILED` : `PASSED: ${all.length} pages on ${CHROME ? "Chrome (a try-out of the script)" : "a real iPhone Safari"}, ${looked} things looked at`);
