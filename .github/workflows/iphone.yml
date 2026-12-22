@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: iphone-${{ inputs.mac }}
+  group: iphone-${{ inputs.mac }}-${{ inputs.only }}
   cancel-in-progress: true
 jobs:
   iphone:
