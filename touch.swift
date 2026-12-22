@@ -1,10 +1,23 @@
+// A finger for the simulated iPhone: a mouse on the Simulator's window, which the phone gets as real touches.
+//   touch x y           tap        touch x1 y1 x2 y2 [steps]   drag; points from the top left corner of the window
 import Cocoa
-let a = CommandLine.arguments, l = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
-for w in l { print(w["kCGWindowOwnerName"] ?? "", w["kCGWindowBounds"] ?? "") }
-guard let w = l.first(where: { ($0["kCGWindowOwnerName"] as? String) == "Simulator" && (($0["kCGWindowBounds"] as! [String: Any])["Height"] as! Double) > 300 }) else { print("no window"); exit(1) }
-let b = w["kCGWindowBounds"] as! [String: Any], x = b["X"] as! Double, y = b["Y"] as! Double, W = b["Width"] as! Double, H = b["Height"] as! Double
-func at(_ i: Int) -> CGPoint { CGPoint(x: x + W * Double(a[i])!, y: y + H * Double(a[i + 1])!) }
-func ev(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(30000) }
-let p = at(1); ev(.mouseMoved, p); ev(.leftMouseDown, p); usleep(80000)
-var e = p; if a.count > 3 { let q = at(3); for i in 1...30 { e = CGPoint(x: p.x + (q.x - p.x) * Double(i) / 30, y: p.y + (q.y - p.y) * Double(i) / 30); ev(.leftMouseDragged, e) } }
-ev(.leftMouseUp, e); print("trusted", AXIsProcessTrusted(), "from", p, "to", e)
+let a = CommandLine.arguments.dropFirst().compactMap { Double($0) }
+func window() -> CGRect? {
+  let l = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  for w in l where (w["kCGWindowOwnerName"] as? String) == "Simulator" {
+    if let b = w["kCGWindowBounds"] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.height > 300 { return r }
+  }
+  return nil
+}
+if let s = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == "Simulator" }), !s.isActive { s.activate(options: []); usleep(600_000) }
+guard a.count >= 2, let w = window() else { print("no Simulator window"); exit(1) }
+func ev(_ t: CGEventType, _ p: CGPoint, _ us: UInt32) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(us) }
+let p = CGPoint(x: w.minX + a[0], y: w.minY + a[1]); var e = p
+ev(.mouseMoved, p, 60_000); ev(.leftMouseDown, p, a.count >= 4 ? 150_000 : 70_000)
+if a.count >= 4 {
+  let n = a.count > 4 ? Int(a[4]) : 40
+  for i in 1...n { let f = Double(i) / Double(n); e = CGPoint(x: p.x + (a[2] - a[0]) * f, y: p.y + (a[3] - a[1]) * f); ev(.leftMouseDragged, e, 40_000) }
+  usleep(200_000)
+}
+ev(.leftMouseUp, e, 50_000)
+print("\(Int(w.width)) \(Int(w.height))")
