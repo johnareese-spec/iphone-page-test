@@ -47,7 +47,7 @@ const ASK = {
 const SPY = `<script>window.__err=[];window.__t=[];addEventListener('error',e=>{if(e.message)__err.push(e.message+' '+(e.filename||'').split('/').pop()+':'+e.lineno)});addEventListener('unhandledrejection',e=>__err.push('promise: '+(e.reason&&e.reason.message||e.reason)));
 for(const k of ['touchstart','touchend','touchcancel'])addEventListener(k,e=>{const p=e.changedTouches[0];__t.push({k,x:p.clientX,y:p.clientY,on:e.target.id||e.target.tagName})},{capture:true,passive:true});
 (()=>{const A={${Object.values(ASK).map(String).join(",\n")}},id=Math.random().toString(36).slice(2),get=window.fetch.bind(window),T=window.setTimeout.bind(window);
-(async()=>{for(let bad=0;bad<20;){try{const r=await get('/__ask?id='+id+'&at='+encodeURIComponent(location.pathname+location.search));if(r.status===410)return;const q=await r.json();bad=0;if(!q.f)continue;let a;try{const v=A[q.f](...q.args);a={v:v===undefined?null:v}}catch(e){a={e:String(e)}}await get('/__say?id='+id+'&n='+q.n,{method:'POST',body:JSON.stringify(a)})}catch(e){bad++;await new Promise(r=>T(r,500))}}})()})()</script>`;
+let last=0,kept;(async()=>{for(let bad=0;bad<20;){try{const r=await get('/__ask?id='+id+'&at='+encodeURIComponent(location.pathname+location.search));if(r.status===410)return;const q=await r.json();bad=0;if(!q.f)continue;let a;if(q.n===last)a=kept;else try{const v=A[q.f](...q.args);a={v:v===undefined?null:v}}catch(e){a={e:String(e)}}last=q.n;kept=a;await get('/__say?id='+id+'&n='+q.n,{method:'POST',body:JSON.stringify(a)})}catch(e){bad++;await new Promise(r=>T(r,500))}}})()})()</script>`;
 const PLANT = {
   zoom: ["<body", "<style>input{font-size:12px!important}</style><body", CHROME ? /zooms in/ : /tapping a field zooms in/],
   wide: ["</body>", "<div style='width:900px;height:4px;background:red'></div></body>", /wider than the screen/],
@@ -55,17 +55,17 @@ const PLANT = {
   slider: ["</body>", "<script>document.getElementById('lv').addEventListener('input',e=>{if(e.isTrusted&&+e.target.value>40)e.target.value=20})</script></body>", /jumps back under the finger/],
 };
 /* ---- our end of that line ---- */
-let page = null, asked = 0; // page: the one on the screen; {id, at, wait: the answer it is waiting for, todo, said}
+let page = null, asked = 0; // page: the one on the screen; {id, at, wait: the answer it is waiting for, said: our question that has no answer yet}
 const bridge = (q, r) => {
   const u = new URL(q.url, "http://x"), id = u.searchParams.get("id");
   if (u.pathname === "/__ask") {
     if (!page || page.id !== id) { if (page && page.gone.has(id)) { r.writeHead(410); return r.end(), true; } const gone = page ? page.gone.add(page.id) : new Set(); if (page && page.wait) page.wait.end("{}"); page = { id, at: q.headers.host + u.searchParams.get("at"), gone }; }
     if (page.wait) page.wait.end("{}");
     r.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    if (page.todo) { r.end(JSON.stringify(page.todo)); page.todo = null; } else { page.wait = r; const t = setTimeout(() => { if (page.wait === r) page.wait = null; r.end("{}"); }, 15000); r.on("close", () => { clearTimeout(t); if (page.wait === r) page.wait = null; }); }
+    if (page.said) r.end(JSON.stringify(page.said.m)); /* also again, when the question or its answer got lost */ else { page.wait = r; const t = setTimeout(() => { if (page && page.wait === r) page.wait = null; r.end("{}"); }, 15000); r.on("close", () => { clearTimeout(t); if (page && page.wait === r) page.wait = null; }); }
     return true;
   }
-  if (u.pathname === "/__say") { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => { r.end(); if (page && page.id === id && page.said && +u.searchParams.get("n") === page.said.n) page.said.done(JSON.parse(b)); }); return true; }
+  if (u.pathname === "/__say") { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => { r.end(); if (page && page.id === id && page.said && +u.searchParams.get("n") === page.said.m.n) { const { done } = page.said; page.said = null; done(JSON.parse(b)); } }); return true; }
   return false;
 };
 const serve = (dir) => new Promise((done) => {
@@ -113,7 +113,7 @@ let until = Infinity;
 const limited = async (p, ms, what) => { const t = Date.now(), left = Math.min(ms, until - t); if (left <= 0) throw new Error("the page took too long"); let h; try { return await Promise.race([p, new Promise((_, no) => { h = setTimeout(() => no(new Error(`no answer in ${Math.round(left / 1000)} s: ${what}`)), left); })]); } finally { clearTimeout(h); if (Date.now() - t > 5000) console.log(`       (slow: ${((Date.now() - t) / 1000).toFixed(1)} s, ${what}; load ${os.loadavg()[0].toFixed(0)}, ${Math.round(os.freemem() / 1048576)} MB free)`); } };
 async function run(f, ...args) {
   const p = page, n = ++asked; if (!p) throw new Error("no page is open");
-  const a = await limited(new Promise((done) => { p.said = { n, done }; const m = { f, args, n }; if (p.wait) { const w = p.wait; p.wait = null; w.end(JSON.stringify(m)); } else p.todo = m; }), 150000, f);
+  const a = await limited(new Promise((done) => { const m = { f, args, n }; p.said = { m, done }; if (p.wait) { const w = p.wait; p.wait = null; w.end(JSON.stringify(m)); } }), 150000, f);
   if (a.e) throw new Error(`${f}: ${a.e}`); return a.v;
 }
 const simctl = (...a) => limited(new Promise((ok, no) => execFile("xcrun", ["simctl", ...a], { timeout: 90000 }, (e, o, x) => e ? no(new Error(`simctl ${a[0]}: ${String(x).trim().split("\n").pop()}`)) : ok(o))), 90000, "simctl " + a[0]);
